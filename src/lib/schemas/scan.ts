@@ -3,7 +3,7 @@ import { z } from "zod";
 export const scanModeSchema = z.enum(["all", "text", "labels"]);
 
 export const MAX_IMAGE_SIZE_BYTES = 8 * 1024 * 1024;
-export const MAX_PDF_SIZE_BYTES = 4 * 1024 * 1024;
+export const MAX_PDF_SIZE_BYTES = 10 * 1024 * 1024;
 
 const acceptedImageTypes = new Set([
   "image/jpeg",
@@ -16,7 +16,8 @@ const acceptedImageTypes = new Set([
 export const scanImageFormSchema = z.object({
   image: z
     .custom<File>(
-      (value) => value instanceof Blob && typeof (value as File).name === "string",
+      (value) =>
+        value instanceof Blob && typeof (value as File).name === "string",
       "이미지 파일을 선택해 주세요.",
     )
     .refine((file) => file.size > 0, "비어 있는 파일은 분석할 수 없습니다.")
@@ -68,16 +69,19 @@ export function parseScanImageFormData(formData: FormData) {
 export const scanPdfFormSchema = z.object({
   pdf: z
     .custom<File>(
-      (value) => value instanceof Blob && typeof (value as File).name === "string",
+      (value) =>
+        value instanceof Blob && typeof (value as File).name === "string",
       "PDF 파일을 선택해 주세요.",
     )
     .refine((file) => file.size > 0, "비어 있는 파일은 분석할 수 없습니다.")
     .refine(
       (file) => file.size <= MAX_PDF_SIZE_BYTES,
-      "localStorage 저장을 위해 PDF는 4MB 이하만 업로드할 수 있습니다.",
+      "OCR 처리를 위해 PDF는 10MB 이하만 업로드할 수 있습니다.",
     )
     .refine(
-      (file) => file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf"),
+      (file) =>
+        file.type === "application/pdf" ||
+        file.name.toLowerCase().endsWith(".pdf"),
       "PDF 파일만 업로드할 수 있습니다.",
     ),
 });

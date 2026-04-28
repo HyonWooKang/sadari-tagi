@@ -1,25 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
+  getStoredDocumentsSnapshot,
+  incrementStudyCount,
   parseStoredDocuments,
   subscribeToStudyStorage,
-  STUDY_STORAGE_KEY,
   type StudyDocument,
-} from "@/components/pdf-study-dashboard";
-
-function getStoredDocumentsSnapshot() {
-  if (typeof window === "undefined") {
-    return "[]";
-  }
-
-  return window.localStorage.getItem(STUDY_STORAGE_KEY) ?? "[]";
-}
+} from "@/lib/study-storage";
 
 export function QuizView({ documentId }: { documentId: string }) {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isAnswerVisible, setIsAnswerVisible] = useState(false);
+  const countedDocumentIdRef = useRef<string | null>(null);
   const storedDocumentsSnapshot = useSyncExternalStore(
     subscribeToStudyStorage,
     getStoredDocumentsSnapshot,
@@ -32,6 +26,16 @@ export function QuizView({ documentId }: { documentId: string }) {
 
   const pairs = studyDocument?.pairs ?? [];
   const currentPair = pairs[currentIndex];
+
+  useEffect(() => {
+    if (!studyDocument || countedDocumentIdRef.current === studyDocument.id) {
+      return;
+    }
+
+    countedDocumentIdRef.current = studyDocument.id;
+    incrementStudyCount(studyDocument.id);
+  }, [studyDocument]);
+
   const progress = useMemo(() => {
     if (pairs.length === 0) {
       return "0 / 0";
@@ -59,7 +63,9 @@ export function QuizView({ documentId }: { documentId: string }) {
           >
             메인으로
           </Link>
-          <span className="rounded-md bg-blue-600 px-3 py-2 text-sm font-black text-white">{progress}</span>
+          <span className="rounded-md bg-blue-600 px-3 py-2 text-sm font-black text-white">
+            {progress}
+          </span>
         </header>
 
         <section className="rounded-lg border-2 border-black bg-white p-4 shadow-[8px_8px_0_#dc2626] sm:p-6">
@@ -68,19 +74,28 @@ export function QuizView({ documentId }: { documentId: string }) {
             <h1 className="mt-1 truncate text-2xl font-black text-black sm:text-3xl">
               {studyDocument?.fileName ?? "저장된 학습 파일"}
             </h1>
+            {studyDocument ? (
+              <p className="mt-2 text-sm font-bold text-black/60">
+                {studyDocument.title} · 학습 {studyDocument.studyCount}회
+              </p>
+            ) : null}
           </div>
 
           {currentPair ? (
             <div className="grid gap-5">
               <article className="min-h-44 rounded-md border-2 border-black bg-blue-50 p-5">
                 <p className="mb-3 text-sm font-black text-blue-700">English</p>
-                <p className="text-xl font-black leading-8 text-black">{currentPair.english}</p>
+                <p className="text-xl font-black leading-8 text-black">
+                  {currentPair.english}
+                </p>
               </article>
 
               <article className="min-h-36 rounded-md border-2 border-black bg-white p-5">
                 <p className="mb-3 text-sm font-black text-red-600">Korean</p>
                 <p className="text-lg font-bold leading-8 text-black">
-                  {isAnswerVisible ? currentPair.korean : "정답을 확인해 보세요."}
+                  {isAnswerVisible
+                    ? currentPair.korean
+                    : "정답을 확인해 보세요."}
                 </p>
               </article>
 

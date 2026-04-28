@@ -21,7 +21,9 @@ function splitSentences(text: string) {
     .map(normalizeText)
     .filter(Boolean);
 
-  return lineSentences.length > 0 ? lineSentences : [normalizeText(text)].filter(Boolean);
+  return lineSentences.length > 0
+    ? lineSentences
+    : [normalizeText(text)].filter(Boolean);
 }
 
 export function mapKoreanEnglishSentences(text: string): SentencePair[] {
@@ -47,7 +49,11 @@ export function mapKoreanEnglishSentences(text: string): SentencePair[] {
 
     if (korean) {
       if (pendingEnglish) {
-        pairs.push({ id: `pair-${pairs.length + 1}`, korean: sentence, english: pendingEnglish });
+        pairs.push({
+          id: `pair-${pairs.length + 1}`,
+          korean: sentence,
+          english: pendingEnglish,
+        });
         pendingEnglish = "";
       } else {
         pendingKorean = sentence;
@@ -57,7 +63,11 @@ export function mapKoreanEnglishSentences(text: string): SentencePair[] {
 
     if (english) {
       if (pendingKorean) {
-        pairs.push({ id: `pair-${pairs.length + 1}`, korean: pendingKorean, english: sentence });
+        pairs.push({
+          id: `pair-${pairs.length + 1}`,
+          korean: pendingKorean,
+          english: sentence,
+        });
         pendingKorean = "";
       } else {
         pendingEnglish = sentence;

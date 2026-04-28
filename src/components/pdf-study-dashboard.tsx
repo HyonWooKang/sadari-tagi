@@ -1,23 +1,25 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
+import {
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  useTransition,
+} from "react";
 import type { DragEvent, FormEvent } from "react";
 import { scanPdfAction } from "@/app/actions";
-import { type SentencePair } from "@/lib/schemas/scan";
-
-export const STUDY_STORAGE_KEY = "sadari-tagi.study-pdfs.v1";
-const STUDY_STORAGE_EVENT = "sadari-tagi.study-pdfs.changed";
-
-export type StudyDocument = {
-  id: string;
-  fileName: string;
-  fileType: "application/pdf";
-  fileDataUrl: string;
-  createdAt: string;
-  ocrText: string;
-  pairs: SentencePair[];
-};
+import {
+  assertLocalStorageAvailable,
+  getNextDayNumber,
+  getStoredDocumentsSnapshot,
+  parseStoredDocuments,
+  saveStudyDocuments,
+  saveStudyPdf,
+  subscribeToStudyStorage,
+  type StudyDocument,
+} from "@/lib/study-storage";
 
 function createId() {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -25,57 +27,13 @@ function createId() {
     : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
-function getStoredDocumentsSnapshot() {
-  if (typeof window === "undefined") {
-    return "[]";
-  }
-
-  return window.localStorage.getItem(STUDY_STORAGE_KEY) ?? "[]";
-}
-
-export function parseStoredDocuments(raw: string): StudyDocument[] {
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-export function subscribeToStudyStorage(onStoreChange: () => void) {
-  window.addEventListener("storage", onStoreChange);
-  window.addEventListener(STUDY_STORAGE_EVENT, onStoreChange);
-
-  return () => {
-    window.removeEventListener("storage", onStoreChange);
-    window.removeEventListener(STUDY_STORAGE_EVENT, onStoreChange);
-  };
-}
-
-export function notifyStudyStorageChanged() {
-  window.dispatchEvent(new Event(STUDY_STORAGE_EVENT));
-}
-
-function fileToDataUrl(file: File) {
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.addEventListener("load", () => resolve(String(reader.result)));
-    reader.addEventListener("error", () => reject(new Error("PDF 파일을 읽지 못했습니다.")));
-    reader.readAsDataURL(file);
-  });
-}
-
-function assertLocalStorageAvailable() {
-  const testKey = "sadari-tagi.storage-test";
-  window.localStorage.setItem(testKey, "ok");
-  window.localStorage.removeItem(testKey);
-}
-
 export function PdfStudyDashboard() {
   const inputRef = useRef<HTMLInputElement>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [isDragging, setIsDragging] = useState(false);
-  const [message, setMessage] = useState("PDF를 올리면 한글과 영어 문장을 OCR로 매핑합니다.");
+  const [message, setMessage] = useState(
+    "PDF를 올리면 한글과 영어 문장을 OCR로 매핑합니다.",
+  );
   const [error, setError] = useState("");
   const [isPending, startTransition] = useTransition();
   const storedDocumentsSnapshot = useSyncExternalStore(
@@ -89,14 +47,10 @@ export function PdfStudyDashboard() {
   );
 
   const totalPairs = useMemo(
-    () => documents.reduce((total, document) => total + document.pairs.length, 0),
+    () =>
+      documents.reduce((total, document) => total + document.content.length, 0),
     [documents],
   );
-
-  function saveDocuments(nextDocuments: StudyDocument[]) {
-    window.localStorage.setItem(STUDY_STORAGE_KEY, JSON.stringify(nextDocuments));
-    notifyStudyStorageChanged();
-  }
 
   function selectFile(file: File | undefined) {
     setError("");
@@ -106,7 +60,10 @@ export function PdfStudyDashboard() {
       return;
     }
 
-    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+    if (
+      file.type !== "application/pdf" &&
+      !file.name.toLowerCase().endsWith(".pdf")
+    ) {
       setSelectedFile(null);
       setError("PDF 파일만 업로드할 수 있습니다.");
       return;
@@ -145,25 +102,37 @@ export function PdfStudyDashboard() {
           return;
         }
 
-        const fileDataUrl = await fileToDataUrl(selectedFile);
+        const id = createId();
+        const dayNumber = getNextDayNumber(documents);
+        const title = `day${dayNumber} ${selectedFile.name}`;
+
+        await saveStudyPdf(id, selectedFile);
+
         const studyDocument: StudyDocument = {
-          id: createId(),
+          id,
+          dayNumber,
+          title,
           fileName: selectedFile.name,
           fileType: "application/pdf",
-          fileDataUrl,
+          pdfStorageKey: id,
           createdAt: new Date().toISOString(),
+          studyCount: 0,
           ocrText: scanState.result.text,
+          content: scanState.result.pairs,
           pairs: scanState.result.pairs,
         };
 
-        saveDocuments([studyDocument, ...documents]);
+        saveStudyDocuments([studyDocument, ...documents]);
         setSelectedFile(null);
         if (inputRef.current) {
           inputRef.current.value = "";
         }
         setMessage(scanState.message);
       } catch (caughtError) {
-        const nextMessage = caughtError instanceof Error ? caughtError.message : "PDF 저장 중 오류가 발생했습니다.";
+        const nextMessage =
+          caughtError instanceof Error
+            ? caughtError.message
+            : "PDF 저장 중 오류가 발생했습니다.";
         setError(nextMessage);
       }
     });
@@ -171,7 +140,10 @@ export function PdfStudyDashboard() {
 
   return (
     <div className="grid gap-6">
-      <form onSubmit={handleSubmit} className="grid gap-4 rounded-lg border-2 border-black bg-white p-4 shadow-[8px_8px_0_#111827] sm:p-6">
+      <form
+        onSubmit={handleSubmit}
+        className="grid gap-4 rounded-lg border-2 border-black bg-white p-4 shadow-[8px_8px_0_#111827] sm:p-6"
+      >
         <label
           onDragOver={(event) => {
             event.preventDefault();
@@ -180,7 +152,9 @@ export function PdfStudyDashboard() {
           onDragLeave={() => setIsDragging(false)}
           onDrop={handleDrop}
           className={`flex min-h-64 cursor-pointer flex-col items-center justify-center gap-4 rounded-md border-2 border-dashed p-6 text-center transition ${
-            isDragging ? "border-blue-600 bg-blue-50" : "border-black bg-white hover:bg-blue-50"
+            isDragging
+              ? "border-blue-600 bg-blue-50"
+              : "border-black bg-white hover:bg-blue-50"
           }`}
         >
           <input
@@ -194,9 +168,12 @@ export function PdfStudyDashboard() {
           <span className="flex h-14 w-14 items-center justify-center rounded-full border-2 border-black bg-blue-600 text-2xl font-black text-white">
             +
           </span>
-          <span className="text-xl font-black text-black sm:text-2xl">PDF를 여기에 드롭</span>
+          <span className="text-xl font-black text-black sm:text-2xl">
+            PDF를 여기에 드롭
+          </span>
           <span className="max-w-xl text-sm leading-6 text-black/70">
-            클릭해서 선택해도 됩니다. 파일은 localStorage에 저장하고, OCR 결과의 한글과 영어 문장을 Quiz에서 사용합니다.
+            클릭해서 선택해도 됩니다. 파일은 localStorage에 저장하고, OCR 결과의
+            한글과 영어 문장을 Quiz에서 사용합니다.
           </span>
           {selectedFile ? (
             <span className="rounded-md border border-blue-600 bg-blue-50 px-3 py-2 text-sm font-bold text-blue-700">
@@ -206,7 +183,11 @@ export function PdfStudyDashboard() {
         </label>
 
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <p className={`text-sm font-semibold ${error ? "text-red-600" : "text-black/70"}`}>{error || message}</p>
+          <p
+            className={`text-sm font-semibold ${error ? "text-red-600" : "text-black/70"}`}
+          >
+            {error || message}
+          </p>
           <button
             type="submit"
             disabled={isPending || !selectedFile}
@@ -220,21 +201,35 @@ export function PdfStudyDashboard() {
       <section className="rounded-lg border-2 border-black bg-white p-4 shadow-[8px_8px_0_#2563eb] sm:p-6">
         <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <p className="text-sm font-black uppercase text-red-600">localStorage</p>
+            <p className="text-sm font-black uppercase text-red-600">
+              localStorage + IndexedDB
+            </p>
             <h2 className="text-2xl font-black text-black">공부한 내용</h2>
           </div>
-          <p className="text-sm font-bold text-black/60">{documents.length}개 파일, {totalPairs}개 문장쌍</p>
+          <p className="text-sm font-bold text-black/60">
+            {documents.length}개 파일, {totalPairs}개 문장쌍
+          </p>
         </div>
 
         {documents.length > 0 ? (
           <ul className="grid gap-3">
-            {documents.map((document) => (
-              <li key={document.id} className="flex flex-col gap-3 rounded-md border-2 border-black bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
-                <div className="min-w-0">
-                  <p className="truncate text-base font-black text-black">{document.fileName}</p>
-                  <p className="mt-1 text-sm font-semibold text-black/60">
-                    {document.pairs.length}개 문장쌍 저장됨
-                  </p>
+            {documents.map((document, index) => (
+              <li
+                key={document.id}
+                className="flex flex-col gap-3 rounded-md border-2 border-black bg-white p-4 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="flex min-w-0 gap-3">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border-2 border-black bg-white text-sm font-black text-black">
+                    {index + 1}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate text-base font-black text-black">
+                      {document.title}
+                    </p>
+                    <p className="mt-1 text-sm font-semibold text-black/60">
+                      {document.content.length}개 문장쌍 · 학습 {document.studyCount}회 · {new Date(document.createdAt).toLocaleDateString("ko-KR")}
+                    </p>
+                  </div>
                 </div>
                 <Link
                   href={`/quiz/${document.id}`}

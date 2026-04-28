@@ -32,7 +32,9 @@ export async function analyzeImageWithVision(
 
   const features = [
     ...(mode !== "labels" ? [{ type: "TEXT_DETECTION" as const }] : []),
-    ...(mode !== "text" ? [{ type: "LABEL_DETECTION" as const, maxResults: 10 }] : []),
+    ...(mode !== "text"
+      ? [{ type: "LABEL_DETECTION" as const, maxResults: 10 }]
+      : []),
   ];
 
   const [response] = await client.annotateImage({
@@ -41,7 +43,10 @@ export async function analyzeImageWithVision(
   });
 
   return scanResultSchema.parse({
-    text: response.fullTextAnnotation?.text ?? response.textAnnotations?.[0]?.description ?? "",
+    text:
+      response.fullTextAnnotation?.text ??
+      response.textAnnotations?.[0]?.description ??
+      "",
     labels:
       response.labelAnnotations?.map((label) => ({
         description: label.description ?? "Unknown",
@@ -69,7 +74,12 @@ export async function analyzePdfWithVision(pdf: File): Promise<PdfOcrResult> {
 
   const text =
     response.responses?.[0]?.responses
-      ?.map((page) => page.fullTextAnnotation?.text ?? page.textAnnotations?.[0]?.description ?? "")
+      ?.map(
+        (page) =>
+          page.fullTextAnnotation?.text ??
+          page.textAnnotations?.[0]?.description ??
+          "",
+      )
       .filter(Boolean)
       .join("\n\n") ?? "";
 

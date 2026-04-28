@@ -36,15 +36,24 @@ export async function scanImageAction(
   }
 
   try {
-    const result = await analyzeImageWithVision(parsed.data.image, parsed.data.mode);
+    const result = await analyzeImageWithVision(
+      parsed.data.image,
+      parsed.data.mode,
+    );
 
     return {
       status: "success",
-      message: result.text || result.labels.length > 0 ? "분석을 완료했습니다." : "감지된 내용이 없습니다.",
+      message:
+        result.text || result.labels.length > 0
+          ? "분석을 완료했습니다."
+          : "감지된 내용이 없습니다.",
       result,
     };
   } catch (error) {
-    const message = error instanceof Error ? error.message : "이미지 분석 중 오류가 발생했습니다.";
+    const message =
+      error instanceof Error
+        ? error.message
+        : "이미지 분석 중 오류가 발생했습니다.";
 
     return {
       status: "error",
@@ -60,7 +69,9 @@ export type PdfScanActionState = {
   fieldErrors?: Record<string, string[]>;
 };
 
-export async function scanPdfAction(formData: FormData): Promise<PdfScanActionState> {
+export async function scanPdfAction(
+  formData: FormData,
+): Promise<PdfScanActionState> {
   const parsed = parseScanPdfFormData(formData);
 
   if (!parsed.success) {
@@ -76,11 +87,17 @@ export async function scanPdfAction(formData: FormData): Promise<PdfScanActionSt
 
     return {
       status: "success",
-      message: result.pairs.length > 0 ? "PDF를 저장하고 OCR 매핑을 완료했습니다." : "OCR은 완료했지만 문장 매핑이 비어 있습니다.",
+      message:
+        result.pairs.length > 0
+          ? "PDF를 저장하고 OCR 매핑을 완료했습니다."
+          : "OCR은 완료했지만 문장 매핑이 비어 있습니다.",
       result,
     };
   } catch (error) {
-    const message = error instanceof Error ? error.message : "PDF 분석 중 오류가 발생했습니다.";
+    const message =
+      error instanceof Error
+        ? error.message
+        : "PDF 분석 중 오류가 발생했습니다.";
 
     return {
       status: "error",
