@@ -1,4 +1,4 @@
-import { QuizView } from "@/components/quiz-view";
+import { QuizView } from "../../../components/quiz-view";
 
 export default async function QuizPage({
   params,

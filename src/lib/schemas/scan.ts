@@ -133,6 +133,9 @@ export const scanStudyFilesFormSchema = z.object({
       MAX_STUDY_FILE_COUNT,
       `한 번에 최대 ${MAX_STUDY_FILE_COUNT}개까지 업로드할 수 있습니다.`,
     ),
+  prompt: z.string().max(6000, "기본 prompt가 너무 깁니다.").optional(),
+  pageInfo: z.string().max(1200, "페이지 정보는 1200자 이하로 입력해 주세요.").optional(),
+  extraInfo: z.string().max(1200, "기타 정보는 1200자 이하로 입력해 주세요.").optional(),
 });
 
 export type ScanPdfFormInput = z.infer<typeof scanPdfFormSchema>;
@@ -152,5 +155,8 @@ export function parseScanStudyFilesFormData(formData: FormData) {
         (value): value is File =>
           value instanceof Blob && typeof (value as File).name === "string",
       ),
+    prompt: formData.get("prompt")?.toString(),
+    pageInfo: formData.get("pageInfo")?.toString(),
+    extraInfo: formData.get("extraInfo")?.toString(),
   });
 }

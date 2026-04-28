@@ -26,6 +26,9 @@ export type StudyDocument = {
   pdfStorageKey: string;
   sourceStorageKey: string;
   sourceFiles: StudySourceFile[];
+  prompt: string;
+  promptPageInfo: string;
+  promptExtraInfo: string;
   createdAt: string;
   studyCount: number;
   ocrText: string;
@@ -114,6 +117,15 @@ export function parseStoredDocuments(raw: string): StudyDocument[] {
               ? document.pdfStorageKey
               : String(document.id),
         sourceFiles,
+        prompt: typeof document.prompt === "string" ? document.prompt : "",
+        promptPageInfo:
+          typeof document.promptPageInfo === "string"
+            ? document.promptPageInfo
+            : "",
+        promptExtraInfo:
+          typeof document.promptExtraInfo === "string"
+            ? document.promptExtraInfo
+            : "",
         createdAt:
           typeof document.createdAt === "string"
             ? document.createdAt
