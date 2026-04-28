@@ -88,3 +88,45 @@ export async function analyzePdfWithVision(pdf: File): Promise<PdfOcrResult> {
     pairs: mapKoreanEnglishSentences(text),
   });
 }
+
+async function analyzeImageDocumentTextWithVision(image: File) {
+  const client = getVisionClient();
+  const imageBuffer = Buffer.from(await image.arrayBuffer());
+
+  const [response] = await client.annotateImage({
+    image: { content: imageBuffer },
+    features: [{ type: "DOCUMENT_TEXT_DETECTION" }],
+  });
+
+  return (
+    response.fullTextAnnotation?.text ??
+    response.textAnnotations?.[0]?.description ??
+    ""
+  );
+}
+
+function isPdfFile(file: File) {
+  return (
+    file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")
+  );
+}
+
+export async function analyzeStudyFilesWithVision(
+  files: File[],
+): Promise<PdfOcrResult> {
+  const texts = await Promise.all(
+    files.map(async (file) => {
+      const result = isPdfFile(file)
+        ? await analyzePdfWithVision(file)
+        : { text: await analyzeImageDocumentTextWithVision(file) };
+
+      return [`[${file.name}]`, result.text].filter(Boolean).join("\n");
+    }),
+  );
+  const text = texts.filter(Boolean).join("\n\n");
+
+  return pdfOcrResultSchema.parse({
+    text,
+    pairs: mapKoreanEnglishSentences(text),
+  });
+}

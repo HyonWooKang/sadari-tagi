@@ -1,19 +1,54 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useRouter } from "next/navigation";
 import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { type SentencePair } from "@/lib/schemas/scan";
+import {
+  completeStudySession,
   getStoredDocumentsSnapshot,
-  incrementStudyCount,
   parseStoredDocuments,
   subscribeToStudyStorage,
   type StudyDocument,
 } from "@/lib/study-storage";
 
+const KOREAN_ONLY_SECONDS = 7;
+const ENGLISH_VISIBLE_SECONDS = 5;
+const TOTAL_PAIR_SECONDS = KOREAN_ONLY_SECONDS + ENGLISH_VISIBLE_SECONDS;
+
+type StudyStatus = "idle" | "running" | "paused" | "finished";
+
+function shufflePairs(pairs: SentencePair[]) {
+  const nextPairs = [...pairs];
+
+  for (let index = nextPairs.length - 1; index > 0; index -= 1) {
+    const swapIndex = Math.floor(Math.random() * (index + 1));
+    [nextPairs[index], nextPairs[swapIndex]] = [
+      nextPairs[swapIndex],
+      nextPairs[index],
+    ];
+  }
+
+  return nextPairs;
+}
+
+function formatSeconds(seconds: number) {
+  return `${seconds}s`;
+}
+
 export function QuizView({ documentId }: { documentId: string }) {
+  const router = useRouter();
+  const [status, setStatus] = useState<StudyStatus>("idle");
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [pairElapsedSeconds, setPairElapsedSeconds] = useState(0);
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [isAnswerVisible, setIsAnswerVisible] = useState(false);
-  const countedDocumentIdRef = useRef<string | null>(null);
+  const [sessionPairs, setSessionPairs] = useState<SentencePair[]>([]);
   const storedDocumentsSnapshot = useSyncExternalStore(
     subscribeToStudyStorage,
     getStoredDocumentsSnapshot,
@@ -24,110 +59,204 @@ export function QuizView({ documentId }: { documentId: string }) {
     return documents.find((document) => document.id === documentId) ?? null;
   }, [documentId, storedDocumentsSnapshot]);
 
-  const pairs = studyDocument?.pairs ?? [];
-  const currentPair = pairs[currentIndex];
+  const savedPairs = useMemo(
+    () => studyDocument?.content ?? [],
+    [studyDocument],
+  );
+  const currentPair = sessionPairs[currentIndex];
+  const hasStarted = status !== "idle" && sessionPairs.length > 0;
+  const isEnglishVisible =
+    hasStarted && pairElapsedSeconds >= KOREAN_ONLY_SECONDS;
+  const isPaused = status === "paused";
+  const progress = hasStarted
+    ? `${Math.min(currentIndex + 1, sessionPairs.length)} / ${sessionPairs.length}`
+    : "0 / 0";
+
+  const startStudy = useCallback(() => {
+    if (savedPairs.length === 0) {
+      return;
+    }
+
+    setSessionPairs(shufflePairs(savedPairs));
+    setCurrentIndex(0);
+    setElapsedSeconds(0);
+    setPairElapsedSeconds(0);
+    setStatus("running");
+  }, [savedPairs]);
+
+  const stopStudy = useCallback(() => {
+    setStatus("idle");
+    setSessionPairs([]);
+    setCurrentIndex(0);
+    setElapsedSeconds(0);
+    setPairElapsedSeconds(0);
+  }, []);
+
+  const togglePause = useCallback(() => {
+    setStatus((currentStatus) => {
+      if (currentStatus === "running") {
+        return "paused";
+      }
+
+      if (currentStatus === "paused") {
+        return "running";
+      }
+
+      return currentStatus;
+    });
+  }, []);
+
+  const completeSession = useCallback(() => {
+    if (!studyDocument || status !== "finished") {
+      return;
+    }
+
+    completeStudySession({
+      documentId: studyDocument.id,
+      durationSeconds: elapsedSeconds,
+      studiedPairCount: sessionPairs.length,
+    });
+    router.push("/");
+  }, [elapsedSeconds, router, sessionPairs.length, status, studyDocument]);
 
   useEffect(() => {
-    if (!studyDocument || countedDocumentIdRef.current === studyDocument.id) {
+    if (status !== "running") {
       return;
     }
 
-    countedDocumentIdRef.current = studyDocument.id;
-    incrementStudyCount(studyDocument.id);
-  }, [studyDocument]);
+    const intervalId = window.setInterval(() => {
+      setElapsedSeconds((seconds) => seconds + 1);
+      setPairElapsedSeconds((seconds) => {
+        const nextSeconds = seconds + 1;
 
-  const progress = useMemo(() => {
-    if (pairs.length === 0) {
-      return "0 / 0";
+        if (nextSeconds < TOTAL_PAIR_SECONDS) {
+          return nextSeconds;
+        }
+
+        setCurrentIndex((index) => {
+          if (index + 1 >= sessionPairs.length) {
+            setStatus("finished");
+            return index;
+          }
+
+          return index + 1;
+        });
+
+        return currentIndex + 1 >= sessionPairs.length ? nextSeconds : 0;
+      });
+    }, 1000);
+
+    return () => window.clearInterval(intervalId);
+  }, [currentIndex, sessionPairs.length, status]);
+
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.code !== "Space" || event.repeat) {
+        return;
+      }
+
+      const target = event.target;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      togglePause();
     }
 
-    return `${currentIndex + 1} / ${pairs.length}`;
-  }, [currentIndex, pairs.length]);
+    window.addEventListener("keydown", handleKeyDown);
 
-  function move(delta: number) {
-    if (pairs.length === 0) {
-      return;
-    }
-
-    setCurrentIndex((index) => (index + delta + pairs.length) % pairs.length);
-    setIsAnswerVisible(false);
-  }
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [togglePause]);
 
   return (
     <main className="min-h-screen bg-white px-4 py-5 text-black sm:px-6 lg:px-8">
       <div className="mx-auto grid w-full max-w-5xl gap-6">
-        <header className="flex items-center justify-between gap-3">
+        <header className="grid gap-3 rounded-lg border-2 border-black bg-white p-4 shadow-[6px_6px_0_#2563eb] sm:grid-cols-[auto_1fr_auto] sm:items-center sm:p-5">
           <Link
             href="/"
-            className="inline-flex h-10 items-center rounded-md border-2 border-black bg-white px-4 text-sm font-black shadow-[3px_3px_0_#111827] transition hover:-translate-y-0.5"
+            className="inline-flex h-10 items-center justify-center rounded-md border-2 border-black bg-white px-4 text-sm font-black shadow-[3px_3px_0_#111827] transition hover:-translate-y-0.5"
           >
             메인으로
           </Link>
-          <span className="rounded-md bg-blue-600 px-3 py-2 text-sm font-black text-white">
-            {progress}
-          </span>
+          <div className="min-w-0 sm:text-center">
+            <p className="text-xs font-black uppercase text-red-600">Study</p>
+            <h1 className="truncate text-2xl font-black text-black sm:text-3xl">
+              {studyDocument?.title ?? "저장된 학습 파일"}
+            </h1>
+          </div>
+          <div className="flex items-center gap-2 sm:justify-end">
+            <span className="rounded-md bg-blue-600 px-3 py-2 text-sm font-black text-white">
+              {formatSeconds(elapsedSeconds)}
+            </span>
+            <span className="rounded-md border-2 border-black bg-white px-3 py-1.5 text-sm font-black text-black">
+              {progress}
+            </span>
+          </div>
         </header>
 
         <section className="rounded-lg border-2 border-black bg-white p-4 shadow-[8px_8px_0_#dc2626] sm:p-6">
-          <div className="mb-6 border-b-2 border-black pb-4">
-            <p className="text-sm font-black uppercase text-red-600">Quiz</p>
-            <h1 className="mt-1 truncate text-2xl font-black text-black sm:text-3xl">
-              {studyDocument?.fileName ?? "저장된 학습 파일"}
-            </h1>
-            {studyDocument ? (
-              <p className="mt-2 text-sm font-bold text-black/60">
-                {studyDocument.title} · 학습 {studyDocument.studyCount}회
+          <div className="grid min-h-[420px] gap-5">
+            <article className="min-h-44 rounded-md border-2 border-black bg-white p-5">
+              <p className="mb-3 text-sm font-black text-red-600">Korean</p>
+              <p className="text-xl font-black leading-9 text-black sm:text-2xl">
+                {currentPair ? currentPair.korean : ""}
               </p>
-            ) : null}
+            </article>
+
+            <article className="min-h-44 rounded-md border-2 border-black bg-blue-50 p-5">
+              <p className="mb-3 text-sm font-black text-blue-700">English</p>
+              <p className="text-xl font-black leading-9 text-black sm:text-2xl">
+                {isEnglishVisible && currentPair ? currentPair.english : ""}
+              </p>
+            </article>
           </div>
 
-          {currentPair ? (
-            <div className="grid gap-5">
-              <article className="min-h-44 rounded-md border-2 border-black bg-blue-50 p-5">
-                <p className="mb-3 text-sm font-black text-blue-700">English</p>
-                <p className="text-xl font-black leading-8 text-black">
-                  {currentPair.english}
-                </p>
-              </article>
+          <div className="mt-5 grid gap-3 sm:grid-cols-[1fr_auto_auto] sm:items-center">
+            <p className="text-sm font-bold text-black/60">
+              {status === "idle"
+                ? "시작 전에는 문장이 표시되지 않습니다."
+                : null}
+              {status === "running"
+                ? "7초 뒤 영어 문장, 5초 뒤 다음 문장으로 넘어갑니다."
+                : null}
+              {status === "paused"
+                ? "일시정지 중입니다. Space bar로 다시 시작합니다."
+                : null}
+              {status === "finished"
+                ? "모든 문장을 마쳤습니다. 완료를 눌러 기록을 저장합니다."
+                : null}
+            </p>
+            <button
+              type="button"
+              onClick={
+                status === "idle" || status === "finished"
+                  ? startStudy
+                  : stopStudy
+              }
+              disabled={savedPairs.length === 0}
+              className="h-11 rounded-md border-2 border-black bg-red-600 px-5 text-sm font-black text-white shadow-[3px_3px_0_#111827] transition hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:bg-black/30 disabled:shadow-none"
+            >
+              {status === "idle" || status === "finished" ? "시작" : "중단"}
+            </button>
+            <button
+              type="button"
+              onClick={completeSession}
+              disabled={status !== "finished"}
+              className="h-11 rounded-md border-2 border-black bg-blue-600 px-5 text-sm font-black text-white shadow-[3px_3px_0_#111827] transition hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:bg-black/30 disabled:shadow-none"
+            >
+              완료
+            </button>
+          </div>
 
-              <article className="min-h-36 rounded-md border-2 border-black bg-white p-5">
-                <p className="mb-3 text-sm font-black text-red-600">Korean</p>
-                <p className="text-lg font-bold leading-8 text-black">
-                  {isAnswerVisible
-                    ? currentPair.korean
-                    : "정답을 확인해 보세요."}
-                </p>
-              </article>
-
-              <div className="grid gap-3 sm:grid-cols-3">
-                <button
-                  type="button"
-                  onClick={() => move(-1)}
-                  className="h-11 rounded-md border-2 border-black bg-white px-4 text-sm font-black shadow-[3px_3px_0_#111827] transition hover:-translate-y-0.5"
-                >
-                  이전
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsAnswerVisible((visible) => !visible)}
-                  className="h-11 rounded-md border-2 border-black bg-red-600 px-4 text-sm font-black text-white shadow-[3px_3px_0_#111827] transition hover:-translate-y-0.5"
-                >
-                  {isAnswerVisible ? "가리기" : "정답 보기"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => move(1)}
-                  className="h-11 rounded-md border-2 border-black bg-blue-600 px-4 text-sm font-black text-white shadow-[3px_3px_0_#111827] transition hover:-translate-y-0.5"
-                >
-                  다음
-                </button>
-              </div>
+          {isPaused ? (
+            <div className="mt-4 rounded-md border-2 border-black bg-white p-3 text-center text-sm font-black text-black">
+              PAUSE
             </div>
-          ) : (
-            <div className="rounded-md border-2 border-dashed border-black p-6 text-center font-bold text-black/60">
-              이 파일에서 사용할 문장쌍을 찾지 못했습니다.
-            </div>
-          )}
+          ) : null}
         </section>
       </div>
     </main>

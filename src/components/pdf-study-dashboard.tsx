@@ -9,17 +9,26 @@ import {
   useTransition,
 } from "react";
 import type { DragEvent, FormEvent } from "react";
-import { scanPdfAction } from "@/app/actions";
+import { scanStudyFilesAction } from "@/app/actions";
 import {
   assertLocalStorageAvailable,
   getNextDayNumber,
   getStoredDocumentsSnapshot,
   parseStoredDocuments,
   saveStudyDocuments,
-  saveStudyPdf,
+  saveStudyFiles,
   subscribeToStudyStorage,
   type StudyDocument,
 } from "@/lib/study-storage";
+
+const acceptedTypes = new Set([
+  "application/pdf",
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/heic",
+  "image/heif",
+]);
 
 function createId() {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -29,10 +38,10 @@ function createId() {
 
 export function PdfStudyDashboard() {
   const inputRef = useRef<HTMLInputElement>(null);
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const [message, setMessage] = useState(
-    "PDF를 올리면 한글과 영어 문장을 OCR로 매핑합니다.",
+    "PDF 또는 여러 이미지를 올리면 한글과 영어 문장을 OCR로 매핑합니다.",
   );
   const [error, setError] = useState("");
   const [isPending, startTransition] = useTransition();
@@ -52,38 +61,59 @@ export function PdfStudyDashboard() {
     [documents],
   );
 
-  function selectFile(file: File | undefined) {
+  function isAcceptedFile(file: File) {
+    return acceptedTypes.has(file.type) || file.name.toLowerCase().endsWith(".pdf");
+  }
+
+  function createBundleName(files: File[]) {
+    if (files.length === 1) {
+      return files[0].name;
+    }
+
+    return `${files[0].name} 외 ${files.length - 1}개`;
+  }
+
+  function getBundleType(files: File[]): StudyDocument["fileType"] {
+    const hasPdf = files.some((file) => file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf"));
+    const hasImage = files.some((file) => file.type.startsWith("image/"));
+
+    if (hasPdf && hasImage) {
+      return "mixed";
+    }
+
+    return hasImage ? "image" : "application/pdf";
+  }
+
+  function selectFiles(files: File[]) {
     setError("");
 
-    if (!file) {
-      setSelectedFile(null);
+    if (files.length === 0) {
+      setSelectedFiles([]);
       return;
     }
 
-    if (
-      file.type !== "application/pdf" &&
-      !file.name.toLowerCase().endsWith(".pdf")
-    ) {
-      setSelectedFile(null);
-      setError("PDF 파일만 업로드할 수 있습니다.");
+    const rejectedFile = files.find((file) => !isAcceptedFile(file));
+    if (rejectedFile) {
+      setSelectedFiles([]);
+      setError(`${rejectedFile.name}은 지원하지 않는 파일입니다.`);
       return;
     }
 
-    setSelectedFile(file);
-    setMessage(`${file.name} 파일을 분석할 준비가 됐습니다.`);
+    setSelectedFiles(files);
+    setMessage(`${createBundleName(files)} 분석을 준비했습니다.`);
   }
 
   function handleDrop(event: DragEvent<HTMLLabelElement>) {
     event.preventDefault();
     setIsDragging(false);
-    selectFile(event.dataTransfer.files[0]);
+    selectFiles(Array.from(event.dataTransfer.files));
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    if (!selectedFile) {
-      setError("먼저 PDF 파일을 선택해 주세요.");
+    if (selectedFiles.length === 0) {
+      setError("먼저 PDF 또는 이미지 파일을 선택해 주세요.");
       return;
     }
 
@@ -91,30 +121,37 @@ export function PdfStudyDashboard() {
       try {
         assertLocalStorageAvailable();
         setError("");
-        setMessage("PDF를 OCR로 읽는 중입니다.");
+        setMessage("파일을 OCR로 읽는 중입니다.");
 
         const formData = new FormData();
-        formData.set("pdf", selectedFile);
+        selectedFiles.forEach((file) => formData.append("files", file));
 
-        const scanState = await scanPdfAction(formData);
+        const scanState = await scanStudyFilesAction(formData);
         if (scanState.status === "error" || !scanState.result) {
-          setError(scanState.fieldErrors?.pdf?.[0] ?? scanState.message);
+          setError(scanState.fieldErrors?.files?.[0] ?? scanState.message);
           return;
         }
 
         const id = createId();
         const dayNumber = getNextDayNumber(documents);
-        const title = `day${dayNumber} ${selectedFile.name}`;
+        const fileName = createBundleName(selectedFiles);
+        const title = `day${dayNumber}-${fileName}`;
 
-        await saveStudyPdf(id, selectedFile);
+        await saveStudyFiles(id, selectedFiles);
 
         const studyDocument: StudyDocument = {
           id,
           dayNumber,
           title,
-          fileName: selectedFile.name,
-          fileType: "application/pdf",
+          fileName,
+          fileType: getBundleType(selectedFiles),
           pdfStorageKey: id,
+          sourceStorageKey: id,
+          sourceFiles: selectedFiles.map((file) => ({
+            name: file.name,
+            type: file.type || "application/octet-stream",
+            size: file.size,
+          })),
           createdAt: new Date().toISOString(),
           studyCount: 0,
           ocrText: scanState.result.text,
@@ -123,7 +160,7 @@ export function PdfStudyDashboard() {
         };
 
         saveStudyDocuments([studyDocument, ...documents]);
-        setSelectedFile(null);
+        setSelectedFiles([]);
         if (inputRef.current) {
           inputRef.current.value = "";
         }
@@ -159,26 +196,34 @@ export function PdfStudyDashboard() {
         >
           <input
             ref={inputRef}
-            name="pdf"
+            name="files"
             type="file"
-            accept="application/pdf,.pdf"
+            accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,image/heic,image/heif"
+            multiple
             className="sr-only"
-            onChange={(event) => selectFile(event.target.files?.[0])}
+            onChange={(event) => selectFiles(Array.from(event.target.files ?? []))}
           />
           <span className="flex h-14 w-14 items-center justify-center rounded-full border-2 border-black bg-blue-600 text-2xl font-black text-white">
             +
           </span>
           <span className="text-xl font-black text-black sm:text-2xl">
-            PDF를 여기에 드롭
+            PDF 또는 이미지들을 여기에 드롭
           </span>
           <span className="max-w-xl text-sm leading-6 text-black/70">
-            클릭해서 선택해도 됩니다. 파일은 localStorage에 저장하고, OCR 결과의
-            한글과 영어 문장을 Quiz에서 사용합니다.
+            클릭해서 선택해도 됩니다. PDF 1개 또는 여러 이미지 파일을 한 번에
+            OCR하고, 한글과 영어 문장을 Quiz에서 사용합니다.
           </span>
-          {selectedFile ? (
-            <span className="rounded-md border border-blue-600 bg-blue-50 px-3 py-2 text-sm font-bold text-blue-700">
-              {selectedFile.name}
-            </span>
+          {selectedFiles.length > 0 ? (
+            <div className="grid max-w-xl gap-2">
+              {selectedFiles.map((file) => (
+                <span
+                  key={`${file.name}-${file.size}`}
+                  className="rounded-md border border-blue-600 bg-blue-50 px-3 py-2 text-sm font-bold text-blue-700"
+                >
+                  {file.name}
+                </span>
+              ))}
+            </div>
           ) : null}
         </label>
 
@@ -190,7 +235,7 @@ export function PdfStudyDashboard() {
           </p>
           <button
             type="submit"
-            disabled={isPending || !selectedFile}
+            disabled={isPending || selectedFiles.length === 0}
             className="h-11 rounded-md border-2 border-black bg-red-600 px-5 text-sm font-black text-white shadow-[4px_4px_0_#111827] transition hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:bg-black/30 disabled:shadow-none"
           >
             {isPending ? "OCR 중" : "저장하기"}

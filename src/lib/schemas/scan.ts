@@ -4,6 +4,7 @@ export const scanModeSchema = z.enum(["all", "text", "labels"]);
 
 export const MAX_IMAGE_SIZE_BYTES = 8 * 1024 * 1024;
 export const MAX_PDF_SIZE_BYTES = 10 * 1024 * 1024;
+export const MAX_STUDY_FILE_COUNT = 12;
 
 const acceptedImageTypes = new Set([
   "image/jpeg",
@@ -12,6 +13,27 @@ const acceptedImageTypes = new Set([
   "image/heic",
   "image/heif",
 ]);
+
+const acceptedStudyFileTypes = new Set([
+  "application/pdf",
+  ...acceptedImageTypes,
+]);
+
+function isPdfFile(file: File) {
+  return (
+    file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")
+  );
+}
+
+function isAcceptedStudyFile(file: File) {
+  return isPdfFile(file) || acceptedStudyFileTypes.has(file.type);
+}
+
+function isStudyFileWithinSizeLimit(file: File) {
+  return (
+    file.size <= (isPdfFile(file) ? MAX_PDF_SIZE_BYTES : MAX_IMAGE_SIZE_BYTES)
+  );
+}
 
 export const scanImageFormSchema = z.object({
   image: z
@@ -58,6 +80,7 @@ export type ScanImageFormInput = z.infer<typeof scanImageFormSchema>;
 export type ScanResult = z.infer<typeof scanResultSchema>;
 export type SentencePair = z.infer<typeof sentencePairSchema>;
 export type PdfOcrResult = z.infer<typeof pdfOcrResultSchema>;
+export type StudyOcrResult = PdfOcrResult;
 
 export function parseScanImageFormData(formData: FormData) {
   return scanImageFormSchema.safeParse({
@@ -86,10 +109,48 @@ export const scanPdfFormSchema = z.object({
     ),
 });
 
+export const scanStudyFilesFormSchema = z.object({
+  files: z
+    .array(
+      z
+        .custom<File>(
+          (value) =>
+            value instanceof Blob && typeof (value as File).name === "string",
+          "PDF 또는 이미지 파일을 선택해 주세요.",
+        )
+        .refine((file) => file.size > 0, "비어 있는 파일은 분석할 수 없습니다.")
+        .refine(
+          isAcceptedStudyFile,
+          "PDF, JPG, PNG, WebP, HEIC 이미지만 지원합니다.",
+        )
+        .refine(
+          isStudyFileWithinSizeLimit,
+          "PDF는 10MB 이하, 이미지는 8MB 이하만 업로드할 수 있습니다.",
+        ),
+    )
+    .min(1, "파일을 1개 이상 선택해 주세요.")
+    .max(
+      MAX_STUDY_FILE_COUNT,
+      `한 번에 최대 ${MAX_STUDY_FILE_COUNT}개까지 업로드할 수 있습니다.`,
+    ),
+});
+
 export type ScanPdfFormInput = z.infer<typeof scanPdfFormSchema>;
+export type ScanStudyFilesFormInput = z.infer<typeof scanStudyFilesFormSchema>;
 
 export function parseScanPdfFormData(formData: FormData) {
   return scanPdfFormSchema.safeParse({
     pdf: formData.get("pdf"),
+  });
+}
+
+export function parseScanStudyFilesFormData(formData: FormData) {
+  return scanStudyFilesFormSchema.safeParse({
+    files: formData
+      .getAll("files")
+      .filter(
+        (value): value is File =>
+          value instanceof Blob && typeof (value as File).name === "string",
+      ),
   });
 }
