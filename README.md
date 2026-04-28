@@ -1,31 +1,66 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# sadari-tagi
+
+Next.js App Router, Server Actions, Zod, Google Cloud Vision API로 만든 이미지 스캔 스타터입니다. 이미지를 업로드하면 서버 액션이 Vision API를 호출해 텍스트와 라벨을 분석하고, 브라우저의 Web Speech API로 추출된 텍스트를 읽을 수 있습니다.
+
+## Stack
+
+- Next.js 16 App Router
+- React 19
+- TypeScript
+- Tailwind CSS v4
+- Server Actions
+- Zod
+- Google Cloud Vision API
 
 ## Getting Started
 
-First, run the development server:
+Install dependencies:
+
+```bash
+npm install
+```
+
+Create a local env file:
+
+```bash
+cp .env.example .env.local
+```
+
+Set one of these authentication options in `.env.local`:
+
+- `GOOGLE_APPLICATION_CREDENTIALS`: absolute path to a Google Cloud service account JSON file
+- `GOOGLE_APPLICATION_CREDENTIALS_JSON`: service account JSON content for hosted environments
+
+Run the development server:
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Project Structure
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+- `src/app/actions.ts`: Server Action for image scanning
+- `src/lib/google-vision.ts`: server-only Google Vision client
+- `src/lib/env.ts`: environment validation
+- `src/lib/schemas/scan.ts`: Zod schemas and shared types
+- `src/components/image-scan-form.tsx`: upload, result, and speech UI
 
-## Learn More
+## Scripts
 
-To learn more about Next.js, take a look at the following resources:
+```bash
+npm run dev
+npm run lint
+npm run build
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Notes
+
+- Google Cloud Vision must be enabled for the selected Google Cloud project.
+- Service account credentials should never be committed. `.env*` files are ignored by git.
+- `GOOGLE_APPLICATION_CREDENTIALS_JSON` is useful for deployment platforms where file paths are awkward.
+- For production, consider adding request rate limiting and persistent scan history.
 
 You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
 
