@@ -26,9 +26,6 @@ export type StudyDocument = {
   pdfStorageKey: string;
   sourceStorageKey: string;
   sourceFiles: StudySourceFile[];
-  prompt: string;
-  promptPageInfo: string;
-  promptExtraInfo: string;
   createdAt: string;
   studyCount: number;
   ocrText: string;
@@ -40,6 +37,7 @@ export type StudyRecord = {
   id: string;
   documentId: string;
   documentTitle: string;
+  studyNumber: number;
   completedAt: string;
   durationSeconds: number;
   studiedPairCount: number;
@@ -117,15 +115,6 @@ export function parseStoredDocuments(raw: string): StudyDocument[] {
               ? document.pdfStorageKey
               : String(document.id),
         sourceFiles,
-        prompt: typeof document.prompt === "string" ? document.prompt : "",
-        promptPageInfo:
-          typeof document.promptPageInfo === "string"
-            ? document.promptPageInfo
-            : "",
-        promptExtraInfo:
-          typeof document.promptExtraInfo === "string"
-            ? document.promptExtraInfo
-            : "",
         createdAt:
           typeof document.createdAt === "string"
             ? document.createdAt
@@ -151,13 +140,16 @@ export function parseStudyRecords(raw: string): StudyRecord[] {
       return [];
     }
 
-    return parsed.map((record) => ({
+    const normalizedRecords = parsed.map((record) => ({
       id: String(record.id),
       documentId: String(record.documentId),
       documentTitle:
         typeof record.documentTitle === "string"
           ? record.documentTitle
           : "저장된 학습 파일",
+      studyNumber: Number.isInteger(record.studyNumber)
+        ? record.studyNumber
+        : 0,
       completedAt:
         typeof record.completedAt === "string"
           ? record.completedAt
@@ -169,6 +161,28 @@ export function parseStudyRecords(raw: string): StudyRecord[] {
         ? record.studiedPairCount
         : 0,
     }));
+
+    const studyCounts = new Map<string, number>();
+    const recordsWithStudyNumbers = [...normalizedRecords]
+      .sort(
+        (a, b) =>
+          new Date(a.completedAt).getTime() - new Date(b.completedAt).getTime(),
+      )
+      .map((record) => {
+        const nextStudyNumber =
+          record.studyNumber || (studyCounts.get(record.documentId) ?? 0) + 1;
+        studyCounts.set(record.documentId, nextStudyNumber);
+
+        return {
+          ...record,
+          studyNumber: nextStudyNumber,
+        };
+      });
+
+    return recordsWithStudyNumbers.sort(
+      (a, b) =>
+        new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime(),
+    );
   } catch {
     return [];
   }
@@ -276,6 +290,7 @@ export function completeStudySession({
     id: createRecordId(),
     documentId,
     documentTitle: studyDocument.title,
+    studyNumber: studyDocument.studyCount + 1,
     completedAt: new Date().toISOString(),
     durationSeconds,
     studiedPairCount,

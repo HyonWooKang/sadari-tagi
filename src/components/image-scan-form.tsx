@@ -2,10 +2,12 @@
 
 import { useActionState, useMemo, useState } from "react";
 import Image from "next/image";
-import {
-  initialScanActionState,
-  scanImageAction,
-} from "@/app/actions";
+import { scanImageAction } from "@/app/actions";
+
+const initialScanActionState = {
+  status: "idle" as const,
+  message: "이미지를 업로드하면 Clova OCR로 텍스트를 분석합니다.",
+};
 
 export function ImageScanForm() {
   const [state, formAction, pending] = useActionState(
@@ -43,7 +45,7 @@ export function ImageScanForm() {
             id="image"
             name="image"
             type="file"
-            accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+            accept="image/jpeg,image/png,.jpg,.jpeg,.png"
             className="block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 file:mr-4 file:rounded-md file:border-0 file:bg-slate-900 file:px-3 file:py-2 file:text-sm file:font-medium file:text-white"
             onChange={(event) => handlePreview(event.target.files?.[0])}
           />

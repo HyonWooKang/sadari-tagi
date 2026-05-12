@@ -25,27 +25,14 @@ import {
 import type { SentencePair } from "@/lib/schemas/scan";
 
 const acceptedTypes = new Set([
-  "application/pdf",
   "image/jpeg",
   "image/png",
-  "image/webp",
-  "image/heic",
-  "image/heif",
 ]);
 
 const pastedImageExtensions: Record<string, string> = {
   "image/jpeg": "jpg",
   "image/png": "png",
-  "image/webp": "webp",
-  "image/heic": "heic",
-  "image/heif": "heif",
 };
-
-const DEFAULT_STUDY_PROMPT = `너는 영어 학습 자료를 정리하는 영어-한글 번역 전문가입니다.
-OCR 결과에서 실제 학습에 필요한 문장만 추출하고, 한국어 문장과 영어 문장을 1:1로 매핑해 주세요.
-사용자가 별도 정보를 입력하지 않았다면 앞에 1부터 넘버링된 dialog 표를 우선 찾고, 표의 순번은 보존해 주세요.
-dialog 표는 보통 왼쪽 칸이 한글, 오른쪽 칸이 영어이며, 한 줄은 하나의 대화 또는 2-3개의 짧은 문장으로 구성됩니다.
-헤더, 페이지 번호, 장식 문구, 중복 문장은 제외하고, 좌측 한글과 우측 영어가 분리된 결과만 반환해 주세요.`;
 
 type ReviewPair = SentencePair & {
   checked: boolean;
@@ -60,9 +47,6 @@ type PendingReview = {
   files: File[];
   sourceFiles: StudyDocument["sourceFiles"];
   ocrText: string;
-  prompt: string;
-  promptPageInfo: string;
-  promptExtraInfo: string;
 };
 
 function createId() {
@@ -82,8 +66,13 @@ function createPastedImageFile(file: File, index: number) {
 }
 
 function isAcceptedFile(file: File) {
+  const fileName = file.name.toLowerCase();
+
   return (
-    acceptedTypes.has(file.type) || file.name.toLowerCase().endsWith(".pdf")
+    acceptedTypes.has(file.type) ||
+    fileName.endsWith(".jpg") ||
+    fileName.endsWith(".jpeg") ||
+    fileName.endsWith(".png")
   );
 }
 
@@ -96,15 +85,7 @@ function createBundleName(files: File[]) {
 }
 
 function getBundleType(files: File[]): StudyDocument["fileType"] {
-  const hasPdf = files.some(
-    (file) =>
-      file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf"),
-  );
   const hasImage = files.some((file) => file.type.startsWith("image/"));
-
-  if (hasPdf && hasImage) {
-    return "mixed";
-  }
 
   return hasImage ? "image" : "application/pdf";
 }
@@ -113,12 +94,10 @@ export function PdfStudyDashboard() {
   const inputRef = useRef<HTMLInputElement>(null);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [isDragging, setIsDragging] = useState(false);
-  const [promptPageInfo, setPromptPageInfo] = useState("");
-  const [promptExtraInfo, setPromptExtraInfo] = useState("");
   const [pendingReview, setPendingReview] = useState<PendingReview | null>(null);
   const [reviewPairs, setReviewPairs] = useState<ReviewPair[]>([]);
   const [message, setMessage] = useState(
-    "PDF 또는 여러 이미지를 올리면 한글과 영어 문장을 OCR로 매핑합니다.",
+    "JPG 또는 PNG 이미지를 올리면 한글과 영어 문장을 OCR로 매핑합니다.",
   );
   const [error, setError] = useState("");
   const [isPending, startTransition] = useTransition();
@@ -138,16 +117,6 @@ export function PdfStudyDashboard() {
     [documents],
   );
 
-  function buildStudyPrompt() {
-    return [
-      DEFAULT_STUDY_PROMPT,
-      promptPageInfo.trim() ? `페이지 정보: ${promptPageInfo.trim()}` : "",
-      promptExtraInfo.trim() ? `기타 정보: ${promptExtraInfo.trim()}` : "",
-    ]
-      .filter(Boolean)
-      .join("\n\n");
-  }
-
   const selectFiles = useCallback((files: File[]) => {
     setError("");
 
@@ -159,7 +128,7 @@ export function PdfStudyDashboard() {
     const rejectedFile = files.find((file) => !isAcceptedFile(file));
     if (rejectedFile) {
       setSelectedFiles([]);
-      setError(`${rejectedFile.name}은 지원하지 않는 파일입니다.`);
+      setError(`${rejectedFile.name}은 지원하지 않는 파일입니다. JPG 또는 PNG 이미지를 올려 주세요.`);
       return;
     }
 
@@ -201,7 +170,7 @@ export function PdfStudyDashboard() {
     event.preventDefault();
 
     if (selectedFiles.length === 0) {
-      setError("먼저 PDF 또는 이미지 파일을 선택해 주세요.");
+      setError("먼저 JPG 또는 PNG 이미지 파일을 선택해 주세요.");
       return;
     }
 
@@ -213,17 +182,11 @@ export function PdfStudyDashboard() {
 
         const formData = new FormData();
         selectedFiles.forEach((file) => formData.append("files", file));
-        const prompt = buildStudyPrompt();
-        formData.set("prompt", prompt);
-        formData.set("pageInfo", promptPageInfo);
-        formData.set("extraInfo", promptExtraInfo);
 
         const scanState = await scanStudyFilesAction(formData);
         if (scanState.status === "error" || !scanState.result) {
           setError(
             scanState.fieldErrors?.files?.[0] ??
-              scanState.fieldErrors?.pageInfo?.[0] ??
-              scanState.fieldErrors?.extraInfo?.[0] ??
               scanState.message,
           );
           return;
@@ -247,9 +210,6 @@ export function PdfStudyDashboard() {
             size: file.size,
           })),
           ocrText: scanState.result.text,
-          prompt,
-          promptPageInfo,
-          promptExtraInfo,
         });
         setReviewPairs(
           scanState.result.pairs.map((pair) => ({ ...pair, checked: false })),
@@ -259,7 +219,7 @@ export function PdfStudyDashboard() {
         const nextMessage =
           caughtError instanceof Error
             ? caughtError.message
-            : "PDF 저장 중 오류가 발생했습니다.";
+            : "이미지 저장 중 오류가 발생했습니다.";
         setError(nextMessage);
       }
     });
@@ -329,9 +289,6 @@ export function PdfStudyDashboard() {
           pdfStorageKey: pendingReview.id,
           sourceStorageKey: pendingReview.id,
           sourceFiles: pendingReview.sourceFiles,
-          prompt: pendingReview.prompt,
-          promptPageInfo: pendingReview.promptPageInfo,
-          promptExtraInfo: pendingReview.promptExtraInfo,
           createdAt: new Date().toISOString(),
           studyCount: 0,
           ocrText: pendingReview.ocrText,
@@ -363,7 +320,7 @@ export function PdfStudyDashboard() {
         onSubmit={handleSubmit}
         className="grid gap-4 rounded-lg border-2 border-black bg-white p-4 shadow-[8px_8px_0_#111827] sm:p-6"
       >
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
+        <div className="grid gap-4">
           <label
             onDragOver={(event) => {
               event.preventDefault();
@@ -381,7 +338,7 @@ export function PdfStudyDashboard() {
               ref={inputRef}
               name="files"
               type="file"
-              accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,image/heic,image/heif"
+              accept="image/jpeg,image/png,.jpg,.jpeg,.png"
               multiple
               className="sr-only"
               onChange={(event) => selectFiles(Array.from(event.target.files ?? []))}
@@ -390,11 +347,11 @@ export function PdfStudyDashboard() {
               +
             </span>
             <span className="text-xl font-black text-black sm:text-2xl">
-              PDF 또는 이미지들을 여기에 드롭
+              이미지를 여기에 드롭
             </span>
             <span className="max-w-xl text-sm leading-6 text-black/70">
-              클릭해서 선택해도 됩니다. PDF 1개 또는 여러 이미지 파일을 한 번에
-              OCR하고, 붙여넣은 이미지도 함께 사용할 수 있습니다.
+              클릭해서 선택해도 됩니다. JPG/PNG 이미지 여러 장을 한 번에
+              Clova OCR로 읽고, 붙여넣은 이미지도 함께 사용할 수 있습니다.
             </span>
             {selectedFiles.length > 0 ? (
               <div className="grid max-w-xl gap-2">
@@ -409,41 +366,6 @@ export function PdfStudyDashboard() {
               </div>
             ) : null}
           </label>
-
-          <aside className="grid content-start gap-3 rounded-md border-2 border-black bg-white p-3 shadow-[4px_4px_0_#2563eb]">
-            <div>
-              <p className="text-xs font-black uppercase text-blue-600">prompt</p>
-              <p className="mt-1 text-xs font-bold leading-5 text-black/60">
-                비워도 기본 prompt로 OCR 매핑을 준비합니다.
-              </p>
-            </div>
-            <label className="grid gap-1 text-xs font-black text-black">
-              페이지 정보
-              <textarea
-                value={promptPageInfo}
-                onChange={(event) => setPromptPageInfo(event.target.value)}
-                placeholder="예: 1-3페이지 표만 사용, 각 행 앞 순번 보존"
-                className="min-h-20 resize-y rounded-md border-2 border-black bg-white p-2 text-xs font-semibold leading-5 outline-none transition focus:border-blue-600"
-              />
-            </label>
-            <label className="grid gap-1 text-xs font-black text-black">
-              기타 정보
-              <textarea
-                value={promptExtraInfo}
-                onChange={(event) => setPromptExtraInfo(event.target.value)}
-                placeholder="예: 헤더 제외, dialog 표는 좌 한글 우 영어로 분리"
-                className="min-h-20 resize-y rounded-md border-2 border-black bg-white p-2 text-xs font-semibold leading-5 outline-none transition focus:border-blue-600"
-              />
-            </label>
-            <details className="text-xs font-semibold text-black/70">
-              <summary className="cursor-pointer font-black text-black">기본 prompt</summary>
-              <textarea
-                readOnly
-                value={DEFAULT_STUDY_PROMPT}
-                className="mt-2 h-32 w-full resize-none rounded-md border border-black/30 bg-black/[0.03] p-2 text-xs leading-5 text-black/70"
-              />
-            </details>
-          </aside>
         </div>
 
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -457,7 +379,7 @@ export function PdfStudyDashboard() {
             disabled={isPending || selectedFiles.length === 0}
             className="h-11 rounded-md border-2 border-black bg-red-600 px-5 text-sm font-black text-white shadow-[4px_4px_0_#111827] transition hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:bg-black/30 disabled:shadow-none"
           >
-            {isPending ? "OCR 중" : "저장하기"}
+            {isPending ? "OCR 중" : "사다리 만들어줘"}
           </button>
         </div>
       </form>

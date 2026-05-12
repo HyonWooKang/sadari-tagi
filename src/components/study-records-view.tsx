@@ -12,6 +12,17 @@ function formatDuration(seconds: number) {
   return `${seconds}s`;
 }
 
+function formatKstDate(value: string) {
+  return new Intl.DateTimeFormat("ko-KR", {
+    timeZone: "Asia/Seoul",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(value));
+}
+
 export function StudyRecordsView() {
   const recordsSnapshot = useSyncExternalStore(
     subscribeToStudyRecords,
@@ -50,16 +61,17 @@ export function StudyRecordsView() {
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                     <div className="min-w-0">
                       <p className="text-sm font-black text-blue-600">
-                        #{index + 1}
+                        #{index + 1} · {record.studyNumber}번째 공부
                       </p>
                       <p className="truncate text-lg font-black text-black">
                         {record.documentTitle}
                       </p>
+                      <p className="mt-1 text-sm font-bold text-black/60">
+                        {formatKstDate(record.completedAt)} KST
+                      </p>
                     </div>
-                    <p className="text-sm font-bold text-black/60">
-                      {formatDuration(record.durationSeconds)} ·{" "}
-                      {record.studiedPairCount}개 문장 ·{" "}
-                      {new Date(record.completedAt).toLocaleString("ko-KR")}
+                    <p className="shrink-0 text-sm font-bold text-black/60">
+                      {formatDuration(record.durationSeconds)} · {record.studiedPairCount}개 문장
                     </p>
                   </div>
                 </li>

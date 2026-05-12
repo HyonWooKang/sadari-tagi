@@ -1,51 +1,27 @@
 import { z } from "zod";
 
-const serviceAccountSchema = z
+const clovaOcrEnvSchema = z
   .object({
-    client_email: z.string().min(1),
-    private_key: z.string().min(1),
-    project_id: z.string().optional(),
-  })
-  .passthrough();
-
-const visionEnvSchema = z
-  .object({
-    GOOGLE_APPLICATION_CREDENTIALS: z.string().optional(),
-    GOOGLE_APPLICATION_CREDENTIALS_JSON: z.string().optional(),
-    GOOGLE_CLOUD_PROJECT: z.string().optional(),
+    CLOVA_OCR_INVOKE_URL: z.string().url().optional(),
+    CLOVA_OCR_SECRET_KEY: z.string().min(1).optional(),
   })
   .refine(
-    (env) => env.GOOGLE_APPLICATION_CREDENTIALS || env.GOOGLE_APPLICATION_CREDENTIALS_JSON,
-    "GOOGLE_APPLICATION_CREDENTIALS 또는 GOOGLE_APPLICATION_CREDENTIALS_JSON 중 하나가 필요합니다.",
+    (env) => env.CLOVA_OCR_INVOKE_URL && env.CLOVA_OCR_SECRET_KEY,
+    "CLOVA_OCR_INVOKE_URL과 CLOVA_OCR_SECRET_KEY가 필요합니다.",
   );
 
-export function getVisionEnv() {
-  const parsed = visionEnvSchema.safeParse({
-    GOOGLE_APPLICATION_CREDENTIALS: process.env.GOOGLE_APPLICATION_CREDENTIALS,
-    GOOGLE_APPLICATION_CREDENTIALS_JSON: process.env.GOOGLE_APPLICATION_CREDENTIALS_JSON,
-    GOOGLE_CLOUD_PROJECT: process.env.GOOGLE_CLOUD_PROJECT,
+export function getClovaOcrEnv() {
+  const parsed = clovaOcrEnvSchema.safeParse({
+    CLOVA_OCR_INVOKE_URL: process.env.CLOVA_OCR_INVOKE_URL,
+    CLOVA_OCR_SECRET_KEY: process.env.CLOVA_OCR_SECRET_KEY,
   });
 
   if (!parsed.success) {
     throw new Error(parsed.error.issues.map((issue) => issue.message).join(" "));
   }
 
-  if (!parsed.data.GOOGLE_APPLICATION_CREDENTIALS_JSON) {
-    return {
-      credentials: undefined,
-      projectId: parsed.data.GOOGLE_CLOUD_PROJECT,
-    };
-  }
-
-  const credentials = serviceAccountSchema.parse(
-    JSON.parse(parsed.data.GOOGLE_APPLICATION_CREDENTIALS_JSON),
-  );
-
   return {
-    credentials: {
-      ...credentials,
-      private_key: credentials.private_key.replace(/\\n/g, "\n"),
-    },
-    projectId: parsed.data.GOOGLE_CLOUD_PROJECT ?? credentials.project_id,
+    invokeUrl: parsed.data.CLOVA_OCR_INVOKE_URL!,
+    secretKey: parsed.data.CLOVA_OCR_SECRET_KEY!,
   };
 }
